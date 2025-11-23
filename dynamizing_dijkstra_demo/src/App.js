@@ -81,12 +81,11 @@ const DynamicDijkstraDemo = () => {
       node.dist < min.dist ? node : min
     );
     
-    const newQueue = priorityQueue.filter(n => n !== current);
+    let newQueue = priorityQueue.filter(n => n !== current);
     const currentEdges = edges.filter(e => e.from === current.vertex);
     
     const newDist = { ...distances };
     const newPred = { ...predecessors };
-    const additions = [];
 
     currentEdges.forEach(edge => {
       const neighbor = edge.to;
@@ -96,10 +95,9 @@ const DynamicDijkstraDemo = () => {
         newDist[neighbor] = alt;
         newPred[neighbor] = current.vertex;
         
-        // Remove old entry if exists
-        const filtered = newQueue.filter(n => n.vertex !== neighbor);
-        additions.push({ vertex: neighbor, dist: alt, time: time, pred: current.vertex });
-        newQueue.push(...additions);
+        // Remove old entry if exists and add new one
+        newQueue = newQueue.filter(n => n.vertex !== neighbor);
+        newQueue.push({ vertex: neighbor, dist: alt, time: time, pred: current.vertex });
       }
     });
 
@@ -120,21 +118,64 @@ const DynamicDijkstraDemo = () => {
     if (!edge) return;
 
     const newWeight = Math.max(1, edge.weight + change);
+    const oldWeight = edge.weight;
     const newEdges = edges.map(e => 
       e.id === edgeId ? { ...e, weight: newWeight } : e
     );
     
     setEdges(newEdges);
-    setCurrentStep(`Updated ${edgeId}: weight ${edge.weight} → ${newWeight}`);
     
-    // Simulate retroactive update
-    const affectedVertex = edge.from;
-    const queueEntry = priorityQueue.find(q => q.vertex === affectedVertex);
+    // Retroactively update the priority queue and distances
+    const newDist = { ...distances };
+    const newPred = { ...predecessors };
+    const newQueue = [...priorityQueue];
     
-    if (queueEntry) {
-      setCurrentStep(`Edge ${edgeId} updated! Retroactive PQ adjusting...`);
-      // In full implementation, this would trigger retroactive operations
+    // Check if this edge affects any current shortest paths
+    const targetVertex = edge.to;
+    const sourceVertex = edge.from;
+    
+    // If the target vertex's predecessor is the source vertex, recalculate
+    if (newPred[targetVertex] === sourceVertex && newDist[sourceVertex] !== undefined && newDist[sourceVertex] !== Infinity) {
+      const oldDistance = newDist[targetVertex];
+      const newDistance = newDist[sourceVertex] + newWeight;
+      
+      if (newDistance !== oldDistance) {
+        newDist[targetVertex] = newDistance;
+        
+        // Update or add to priority queue
+        const queueIndex = newQueue.findIndex(q => q.vertex === targetVertex);
+        if (queueIndex !== -1) {
+          newQueue[queueIndex] = { ...newQueue[queueIndex], dist: newDistance };
+        } else {
+          // Vertex might have been processed, need to recalculate downstream
+          newQueue.push({ vertex: targetVertex, dist: newDistance, time: time, pred: sourceVertex });
+        }
+        
+        // Recursively update affected downstream vertices
+        const updateDownstream = (vertex, newDist, newQueue) => {
+          edges.forEach(e => {
+            if (e.from === vertex && newPred[e.to] === vertex) {
+              const updatedDist = newDist[vertex] + e.weight;
+              if (updatedDist !== newDist[e.to]) {
+                newDist[e.to] = updatedDist;
+                const idx = newQueue.findIndex(q => q.vertex === e.to);
+                if (idx !== -1) {
+                  newQueue[idx] = { ...newQueue[idx], dist: updatedDist };
+                }
+                updateDownstream(e.to, newDist, newQueue);
+              }
+            }
+          });
+        };
+        
+        updateDownstream(targetVertex, newDist, newQueue);
+      }
     }
+    
+    setDistances(newDist);
+    setPredecessors(newPred);
+    setPriorityQueue(newQueue);
+    setCurrentStep(`Updated ${edgeId}: weight ${oldWeight} → ${newWeight}. Paths recalculated!`);
   };
 
   useEffect(() => {
